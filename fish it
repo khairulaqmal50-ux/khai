@@ -1,0 +1,250 @@
+// main_practice.dart
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+
+void main() => runApp(MaterialApp(home: PracticeScreen()));
+
+class PracticeScreen extends StatefulWidget {
+  @override
+  _PracticeScreenState createState() => _PracticeScreenState();
+}
+
+class _PracticeScreenState extends State<PracticeScreen>
+    with SingleTickerProviderStateMixin {
+  // Configurable parameters
+  double baseSpeed = 300.0; // pixels per second
+  double perfectWindowFraction = 0.06; // 6% of bar width
+  double goodWindowFraction = 0.18; // 18% of bar width
+  bool jitter = true;
+  bool doubleLuckMode = true; // 2x luck practice mode (double points)
+
+  // Runtime state
+  double barWidth = 300;
+  double indicatorPos = 0; // 0..barWidth
+  bool movingRight = true;
+  Timer? _ticker;
+  int tries = 0;
+  int perfects = 0;
+  int goods = 0;
+  int misses = 0;
+  int streak = 0;
+  int bestStreak = 0;
+  String lastResult = '';
+  double lastReactionMs = 0;
+  final _rand = Random();
+
+  // Animation step
+  void startTicker() {
+    const stepMs = 16; // ~60fps
+    _ticker?.cancel();
+    _ticker = Timer.periodic(Duration(milliseconds: stepMs), (t) {
+      setState(() {
+        double delta = stepMs / 1000.0;
+        double speed = baseSpeed;
+        if (jitter) {
+          // small random jitter in speed
+          double jitterFactor = 1.0 + (_rand.nextDouble() - 0.5) * 0.12;
+          speed *= jitterFactor;
+        }
+        double movePx = speed * delta * (movingRight ? 1 : -1);
+        indicatorPos += movePx;
+        if (indicatorPos >= barWidth) {
+          indicatorPos = barWidth;
+          movingRight = false;
+        } else if (indicatorPos <= 0) {
+          indicatorPos = 0;
+          movingRight = true;
+        }
+      });
+    });
+  }
+
+  void stopTicker() {
+    _ticker?.cancel();
+    _ticker = null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // start when layout known
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final w = MediaQuery.of(context).size.width * 0.9;
+      setState(() {
+        barWidth = w;
+        indicatorPos = w * 0.0;
+      });
+      startTicker();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  void onTapAttempt() {
+    final stopwatch = Stopwatch()..start();
+    // compute window centers/sizes based on barWidth
+    double perfectW = barWidth * perfectWindowFraction;
+    double goodW = barWidth * goodWindowFraction;
+    double center = barWidth / 2.0;
+    // compute offset from center
+    double offset = (indicatorPos - center).abs();
+
+    String result;
+    if (offset <= (perfectW / 2)) {
+      result = 'Perfect';
+    } else if (offset <= (goodW / 2)) {
+      result = 'Good';
+    } else {
+      result = 'Miss';
+    }
+
+    // update stats
+    tries += 1;
+    lastReactionMs = stopwatch.elapsedMilliseconds.toDouble();
+    if (result == 'Perfect') {
+      perfects += 1;
+      streak += 1;
+      if (streak > bestStreak) bestStreak = streak;
+    } else if (result == 'Good') {
+      goods += 1;
+      streak = 0;
+    } else {
+      misses += 1;
+      streak = 0;
+    }
+
+    // double-luck increases "points" (purely for training motivation)
+    int points = 0;
+    if (result == 'Perfect') points = doubleLuckMode ? 200 : 100;
+    else if (result == 'Good') points = doubleLuckMode ? 50 : 25;
+    else points = 0;
+
+    setState(() {
+      lastResult = result + '  +$points';
+      // small visual pop (we'll flash indicator briefly)
+    });
+
+    // small pause to show result then continue
+    Future.delayed(Duration(milliseconds: 600), () {
+      setState(() {
+        lastResult = '';
+      });
+    });
+  }
+
+  double getAccuracy() {
+    if (tries == 0) return 0.0;
+    return (perfects + goods * 0.5) / tries * 100.0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('FishIt Trainer'),
+        centerTitle: true,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(12.0),
+        child: Column(
+          children: [
+            // Stats row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                Column(children: [Text('Tries'), Text('$tries')]),
+                Column(children: [Text('Perfect'), Text('$perfects')]),
+                Column(children: [Text('Streak'), Text('$streak')]),
+                Column(children: [Text('Acc'), Text('${getAccuracy().toStringAsFixed(1)}%')]),
+              ],
+            ),
+            SizedBox(height: 24),
+            // The bar area
+            Expanded(
+              child: Center(
+                child: GestureDetector(
+                  onTap: onTapAttempt,
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      // Background bar
+                      Container(
+                        width: barWidth,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: Colors.grey[850],
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      // Good zone (visualization)
+                      Positioned(
+                        left: (barWidth / 2) - (barWidth * goodWindowFraction / 2),
+                        child: Container(
+                          width: barWidth * goodWindowFraction,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.yellow.withOpacity(0.12),
+                          ),
+                        ),
+                      ),
+                      // Perfect zone
+                      Positioned(
+                        left: (barWidth / 2) - (barWidth * perfectWindowFraction / 2),
+                        child: Container(
+                          width: barWidth * perfectWindowFraction,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.green.withOpacity(0.22),
+                          ),
+                        ),
+                      ),
+                      // Moving indicator
+                      Positioned(
+                        left: indicatorPos - 6, // indicator half width offset
+                        child: Container(
+                          width: 12,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: Colors.cyanAccent,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            SizedBox(height: 12),
+            // Last result display + controls
+            Text(
+              lastResult,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 10),
+            // Controls row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                ElevatedButton(
+                  onPressed: () {
+                    // reset session
+                    setState(() {
+                      tries = perfects = goods = misses = 0;
+                      streak = bestStreak = 0;
+                    });
+                  },
+                  child: Text('Reset'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    // toggle jitter
+                    setState(() {
+                      jitter = !jitter;
+                    });
